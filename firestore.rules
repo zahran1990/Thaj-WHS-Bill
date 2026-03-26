@@ -1,0 +1,150 @@
+
+/**
+ * This ruleset enforces a strict user-ownership model for a receipt management application.
+ *
+ * Core Philosophy:
+ * All data is private and owned by the user who created it. A user can only access,
+ * modify, or delete their own data. There is no concept of public data or shared
+ * access between users.
+ *
+ * Data Structure:
+ * The data is organized hierarchically to enforce ownership. All user-specific data,
+ * such as receipts and their associated items, is nested under a user-specific
+ * document path: /users/{userId}/... This structure ensures that security is
+ * path-based and highly performant.
+ *
+ * Key Security Decisions:
+ * - Strict Ownership: All access control is determined by comparing the authenticated
+ *   user's UID (`request.auth.uid`) with the `{userId}` wildcard in the document path.
+ * - No Public Access: There are no publicly readable or writable collections. All
+ *   operations require user authentication.
+ * - Path-Based Security: Authorization relies solely on the document path, which
+ *   avoids slow and costly `get()` or `exists()` calls to other documents for
+ *   access control decisions.
+ * - Relational Integrity: On document creation, rules validate that internal ID
+ *   fields (e.g., `receiptId`, `userId`) match the corresponding IDs in the document path,
+ *   ensuring data consistency. These fields are then made immutable on update.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------------------
+    // Helper Functions
+    // ------------------------------------------------------------------------
+
+    /**
+     * Checks if the user is authenticated.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * Checks if the currently authenticated user's ID matches the provided userId.
+     * This is the core of the ownership model.
+     * @param userId The user ID from the document path.
+     */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    /**
+     * A robust check for update and delete operations.
+     * Ensures the user is the owner AND the document actually exists.
+     * @param userId The user ID from the document path.
+     */
+    function isExistingOwner(userId) {
+      return isOwner(userId) && resource != null;
+    }
+
+    /**
+     * On create, validates that the receipt document's internal `id` and `userId` fields
+     * match the document ID and user ID from the path.
+     * @param receiptId The receipt ID from the document path.
+     * @param userId The user ID from the document path.
+     */
+    function hasValidReceiptData(receiptId, userId) {
+      return request.resource.data.id == receiptId &&
+             request.resource.data.userId == userId;
+    }
+
+    /**
+     * On update, ensures the receipt's `id` and `userId` fields are immutable.
+     */
+    function isReceiptDataImmutable() {
+      return request.resource.data.id == resource.data.id &&
+             request.resource.data.userId == resource.data.userId;
+    }
+
+    /**
+     * On create, validates the internal IDs of a receipt item against the path.
+     * @param receiptId The parent receipt ID from the document path.
+     * @param receiptItemId The receipt item ID from the document path.
+     */
+    function hasValidReceiptItemData(receiptId, receiptItemId) {
+      return request.resource.data.id == receiptItemId
+          && request.resource.data.receiptId == receiptId;
+    }
+
+    /**
+     * On update, ensures the receipt item's relational IDs are immutable.
+     */
+    function isReceiptItemDataImmutable() {
+      return request.resource.data.id == resource.data.id
+          && request.resource.data.receiptId == resource.data.receiptId;
+    }
+
+    // ------------------------------------------------------------------------
+    // Collection Rules
+    // ------------------------------------------------------------------------
+
+    /**
+     * Establishes the root security boundary for all user data.
+     * While no document is defined at /users/{userId}, this rule ensures that only
+     * the owner can read or list any subcollections within their own data tree.
+     */
+    match /users/{userId} {
+      allow get, list: if isOwner(userId);
+      allow create, update, delete: if false;
+    }
+
+    /**
+     * @description Secures user-owned receipt documents. Only the user who owns
+     *              the data tree can read or write their own receipts.
+     * @path        /users/{userId}/receipts/{receiptId}
+     * @allow       A signed-in user (auth.uid='user123') can (create) a document at
+     *              /users/user123/receipts/receipt-abc.
+     * @deny        A different user (auth.uid='user456') attempting to (get) a
+     *              document at /users/user123/receipts/receipt-abc.
+     * @principle   Restricts access to a user's own data tree and enforces
+     *              relational integrity between the document path and its data.
+     */
+    match /users/{userId}/receipts/{receiptId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && hasValidReceiptData(receiptId, userId);
+      allow update: if isExistingOwner(userId) && isReceiptDataImmutable();
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Secures receipt items as a subcollection of a receipt. Access
+     *              is inherited from the parent receipt's ownership rules.
+     * @path        /users/{userId}/receipts/{receiptId}/receiptItems/{receiptItemId}
+     * @allow       The owner (auth.uid='user123') can (list) all items under their
+     *              own receipt at /users/user123/receipts/receipt-abc/receiptItems.
+     * @deny        The owner (auth.uid='user123') attempting to (create) an item where
+     *              the internal `receiptId` field does not match the path.
+     * @principle   Enforces document ownership for writes and validates relational
+     *              integrity between the item, its parent receipt, and the path.
+     */
+    match /users/{userId}/receipts/{receiptId}/receiptItems/{receiptItemId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && hasValidReceiptItemData(receiptId, receiptItemId);
+      allow update: if isExistingOwner(userId) && isReceiptItemDataImmutable();
+      allow delete: if isExistingOwner(userId);
+    }
+  }
+}

@@ -1,0 +1,133 @@
+{
+  "entities": {
+    "Receipt": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Receipt",
+      "type": "object",
+      "description": "Represents a sales receipt.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the Receipt entity."
+        },
+        "dateTime": {
+          "type": "string",
+          "description": "The date and time the receipt was created.",
+          "format": "date-time"
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "The total amount of the receipt."
+        },
+        "customerName": {
+          "type": "string",
+          "description": "The name of the customer."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The timestamp when the receipt was saved."
+        },
+        "userId": {
+          "type": "string",
+          "description": "The ID of the user who owns the receipt."
+        }
+      },
+      "required": [
+        "id",
+        "dateTime",
+        "totalAmount"
+      ]
+    },
+    "ReceiptItem": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "ReceiptItem",
+      "type": "object",
+      "description": "Represents an item on a sales receipt.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the ReceiptItem entity."
+        },
+        "receiptId": {
+          "type": "string",
+          "description": "Reference to Receipt. (Relationship: Receipt 1:N ReceiptItem)"
+        },
+        "name": {
+          "type": "string",
+          "description": "The name of the item."
+        },
+        "quantity": {
+          "type": "number",
+          "description": "The quantity of the item."
+        },
+        "amount": {
+          "type": "number",
+          "description": "The individual amount of the item."
+        }
+      },
+      "required": [
+        "id",
+        "receiptId",
+        "name",
+        "quantity",
+        "amount"
+      ]
+    }
+  },
+  "auth": {
+    "providers": [
+      "password",
+      "anonymous"
+    ]
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/users/{userId}/receipts/{receiptId}",
+        "definition": {
+          "entityName": "Receipt",
+          "schema": {
+            "$ref": "#/backend/entities/Receipt"
+          },
+          "description": "Stores receipts for a specific user. Each user has their own collection of receipts. Includes params 'userId', which defines the owner of the receipt.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The ID of the user who owns the receipt."
+            },
+            {
+              "name": "receiptId",
+              "description": "The unique ID of the receipt."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/receipts/{receiptId}/receiptItems/{receiptItemId}",
+        "definition": {
+          "entityName": "ReceiptItem",
+          "schema": {
+            "$ref": "#/backend/entities/ReceiptItem"
+          },
+          "description": "Stores receipt items for a specific receipt.  Receipt items are a subcollection of receipts owned by the user. Includes params 'userId', which defines the owner of the receipt, and 'receiptId' which defines which receipt the receiptItem belongs to.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The ID of the user who owns the receipt."
+            },
+            {
+              "name": "receiptId",
+              "description": "The unique ID of the receipt."
+            },
+            {
+              "name": "receiptItemId",
+              "description": "The unique ID of the receipt item."
+            }
+          ]
+        }
+      }
+    ],
+    "reasoning": "The Firestore structure is designed to manage receipts and their items efficiently. Each user has their own collection of receipts, ensuring data isolation and simplified security rules. Each receipt then contains receipt items as a subcollection. This approach supports the app's core features, including adding items, calculating totals, and receipt previews, while maintaining security and scalability. The design enforces Authorization Independence, enabling secure `list` operations for receipts and their items, and prevents hierarchical authorization dependencies.\n\n*   **Authorization Independence:** Achieved through path-based ownership. Receipts are stored under `/users/{userId}/receipts/{receiptId}`. Only the user with the matching `userId` can access these documents. Similarly, ReceiptItems are stored under `/users/{userId}/receipts/{receiptId}/receiptItems/{receiptItemId}`, inheriting the authorization context from the parent `receiptId`. No `get()` calls are required in security rules to validate ownership.\n*   **QAPs:** The path-based ownership model enables secure `list` operations for receipts and receipt items. Rules can simply check that `request.auth.uid == userId` to allow listing receipts, and the same logic applies to listing items within a specific receipt.\n\nThis structure ensures that security rules can be simple, robust, and easily debugged, as authorization is determined solely by the path and the authenticated user's ID."
+  }
+}
